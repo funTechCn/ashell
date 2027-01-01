@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <link rel="stylesheet" href="xterm/xterm.css">
+    <style>
+        html, body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: #0B0F14;
+        }
+        #terminal {
+            width: 100%;
+            height: 100%;
+            box-sizing: border-box;
+            padding: 6px 6px 18px 8px;
+            background: #0B0F14;
+        }
+        .xterm {
+            height: 100%;
+        }
+        .xterm-viewport {
+            background-color: #0B0F14 !important;
+            scrollbar-width: thin;
+        }
+        .xterm-screen,
+        .xterm-rows,
+        .xterm-selection {
+            -webkit-user-select: text !important;
+            user-select: text !important;
+            -webkit-touch-callout: default !important;
+        }
+    </style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm/xterm.js"></script>
+<script src="addon-fit/addon-fit.js"></script>
+<script>
+    (function () {
+        'use strict';
+
+        const term = new Terminal({
+            allowTransparency: false,
+            cursorBlink: true,
+            cursorStyle: 'bar',
+            fontFamily: '"DejaVu Sans Mono", "Droid Sans Mono", "Roboto Mono", monospace',
+            fontSize: 13.5,
+            fontWeight: '400',
+            fontWeightBold: '700',
+            letterSpacing: 0,
+            lineHeight: 1.12,
+            scrollback: 5000,
+            smoothScrollDuration: 0,
+            theme: {
+                background: '#0B0F14',
+                foreground: '#D7E2EA',
+                cursor: '#5EEAD4',
+                cursorAccent: '#0B0F14',
+                selectionBackground: '#264F55',
+                selectionForeground: '#F0FDFA',
+                black: '#1A232B',
+                red: '#F87171',
+                green: '#5EEAD4',
+                yellow: '#FACC15',
+                blue: '#7DD3FC',
+                magenta: '#C4B5FD',
+                cyan: '#67E8F9',
+                white: '#D7E2EA',
+                brightBlack: '#64748B',
+                brightRed: '#FCA5A5',
+                brightGreen: '#99F6E4',
+                brightYellow: '#FDE68A',
+                brightBlue: '#BAE6FD',
+                brightMagenta: '#DDD6FE',
+                brightCyan: '#A5F3FC',
+                brightWhite: '#F8FAFC'
+            }
+        });
+        const fitAddon = new FitAddon.FitAddon();
+        term.loadAddon(fitAddon);
+        term.open(document.getElementById('terminal'));
+
+        const encoder = new TextEncoder();
+        const decoder = new TextDecoder('utf-8');
+        const terminalElement = document.getElementById('terminal');
+        let fitTimer = null;
+        let bridgeReady = false;
+
+        function report(message) {
+            if (bridgeReady && window.Ashell) {
+                window.Ashell.onDebug(String(message));
+            }
+        }
+
+        // Some newer Android WebViews (seen on Android 16 / HyperOS) report innerHeight
+        // correctly but resolve `height: 100%` / `100vh` on html/body to 0 when the view
+        // is first attached inside a resized Compose container. xterm then fits to a single
+        // row and the terminal looks completely blank. Pinning the actual viewport height in
+        // CSS pixels before every fit keeps the renderer at the visible size.
+        function syncViewportHeight() {
+            try {
+                const height = Math.round(window.innerHeight || document.documentElement.clientHeight || 0);
+                if (height > 0) {
+                    const px = height + 'px';
+                    if (document.documentElement.style.height !== px) {
+                        document.documentElement.style.height = px;
+                    }
+                    if (document.body.style.height !== px) {
+                        document.body.style.height = px;
+                    }
+                    if (terminalElement.style.height !== px) {
+                        terminalElement.style.height = px;
+                    }
+                }
+            } catch (_) {
+            }
+        }
+
+        syncViewportHeight();
+
+        function bytesToBase64(bytes) {
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(binary);
+        }
+
+        function base64ToBytes(value) {
+            const binary = atob(value);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return bytes;
+        }
+
+        term.onData(function (data) {
+            if (window.Ashell) {
+                window.Ashell.onInput(bytesToBase64(encoder.encode(data)));
+            }
+        });
+
+        term.onResize(function (size) {
+            if (window.Ashell) {
+                window.Ashell.onResize(size.cols, size.rows);
+            }
+        });
+
+        function selectionText() {
+            try {
+                return term.getSelection() || '';
+            } catch (_) {
+                return '';
+            }
+        }
+
+        // Expose selection state to native chrome during long-press / selection gestures.
+        document.addEventListener('selectionchange', function () {
+            if (window.Ashell && window.Ashell.onSelectionChange) {
+                window.Ashell.onSelectionChange(selectionText());
+            }
+        });
+        document.addEventListener('copy', function (event) {
+            const text = selectionText();
+            if (text && event.clipboardData) {
+                event.clipboardData.setData('text/plain', text);
+                event.preventDefault();
+            }
+        });
+
+        function fit() {
+            syncViewportHeight();
+            try {
+                fitAddon.fit();
+                term.scrollToBottom();
+            } catch (_) {
+                // The view can be measured as 0 while an IME transition is running.
+            }
+        }
+
+        function scheduleFit() {
+            if (fitTimer !== null) {
+                cancelAnimationFrame(fitTimer);
+            }
+            fitTimer = requestAnimationFrame(function () {
+                fitTimer = null;
+                fit();
+            });
+        }
+
+        window.addEventListener('resize', function () {
+            syncViewportHeight();
+            scheduleFit();
+        });
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', function () {
+                syncViewportHeight();
+                scheduleFit();
+            });
+        }
+        if (window.ResizeObserver) {
+            new ResizeObserver(scheduleFit).observe(terminalElement);
+        }
+        window.addEventListener('orientationchange', function () {
+            setTimeout(scheduleFit, 150);
+            setTimeout(scheduleFit, 500);
+        });
+
+        // Report whether the terminal is scrolled to the bottom so the Android chrome
+        // (title + action chips) can hide while the user is reading scrollback.
+        let lastAtBottom = true;
+        let scrollProbe = null;
+        function reportScroll() {
+            const viewport = document.querySelector('.xterm-viewport');
+            if (!viewport) return;
+            // Prefer xterm's own line-based buffer metrics: they are exact integers and
+            // avoid false "not at bottom" results on high-density/large tablet viewports
+            // where DOM scrollTop/clientHeight rounding differs from scrollHeight.
+            const buffer = term.buffer && term.buffer.active;
+            const atBottom = (buffer && typeof buffer.viewportY === 'number' && typeof buffer.baseY === 'number')
+                ? buffer.viewportY >= buffer.baseY
+                : (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 24);
+            if (atBottom !== lastAtBottom) {
+                lastAtBottom = atBottom;
+                if (window.Ashell && window.Ashell.onTerminalScroll) {
+                    window.Ashell.onTerminalScroll(atBottom);
+                }
+            }
+        }
+        function bindScroll() {
+            const viewport = document.querySelector('.xterm-viewport');
+            if (!viewport || viewport === scrollProbe) return;
+            scrollProbe = viewport;
+            viewport.addEventListener('scroll', reportScroll, { passive: true });
+            viewport.addEventListener('wheel', function () { setTimeout(reportScroll, 0); }, { passive: true });
+            viewport.addEventListener('touchend', function () { setTimeout(reportScroll, 30); }, { passive: true });
+        }
+        bindScroll();
+        if (typeof term.onScroll === 'function') {
+            term.onScroll(function () { reportScroll(); });
+        }
+        setInterval(function () {
+            bindScroll();
+            reportScroll();
+        }, 400);
+
+        window.termWriteBase64 = function (value) {
+            try {
+                const bytes = base64ToBytes(value);
+                term.write(bytes);
+                report('wrote:' + bytes.length);
+            } catch (e) {
+                report('write-error:' + e);
+            }
+        };
+
+        window.termInputBase64 = function (value) {
+            try {
+                term.input(decoder.decode(base64ToBytes(value)), true);
+            } catch (e) {
+                report('input-error:' + e);
+            }
+        };
+
+        window.termPasteBase64 = function (value) {
+            try {
+                term.paste(decoder.decode(base64ToBytes(value)));
+            } catch (e) {
+                report('paste-error:' + e);
+            }
+        };
+
+        window.termSelectAll = function () {
+            try {
+                term.selectAll();
+                return selectionText();
+            } catch (e) {
+                return '';
+            }
+        };
+
+        // Returns the complete terminal buffer (including scrollback) without leaving the
+        // terminal itself highlighted. The native side shows it in a selectable text field.
+        window.termAllText = function () {
+            try {
+                term.selectAll();
+                const all = term.getSelection() || '';
+                term.clearSelection();
+                return all;
+            } catch (e) {
+                return '';
+            }
+        };
+
+        window.termGetSelection = selectionText;
+
+        window.termClearSelection = function () {
+            try {
+                term.clearSelection();
+            } catch (_) {
+            }
+        };
+
+        window.termFocus = function () {
+            try {
+                term.blur();
+            } catch (e) {
+            }
+            term.focus();
+        };
+
+        window.termReset = function () {
+            term.reset();
+        };
+
+        window.termClear = function () {
+            term.clear();
+        };
+
+        window.markBridgeReady = function () {
+            bridgeReady = true;
+            report('bridge-ready:cols=' + term.cols + ':rows=' + term.rows);
+        };
+
+        window.addEventListener('error', function (event) {
+            report('page-error:' + event.message);
+        });
+
+        setTimeout(function () {
+            syncViewportHeight();
+            fit();
+            term.focus();
+            if (window.Ashell) {
+                window.Ashell.onReady();
+            }
+        }, 60);
+        // A second pass after the activity transition/layout has settled covers devices
+        // where the first WebView measurement happens before the window is fully sized.
+        setTimeout(function () {
+            syncViewportHeight();
+            fit();
+        }, 350);
+        setInterval(function () {
+            const before = terminalElement.style.height;
+            syncViewportHeight();
+            if (terminalElement.style.height !== before) {
+                scheduleFit();
+            }
+        }, 500);
+    })();
+</script>
+</body>
+</html>

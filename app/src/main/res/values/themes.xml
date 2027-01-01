@@ -1,0 +1,25 @@
+<resources>
+    <style name="Theme.Ashell" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ashell_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="Theme.Ashell.Terminal" parent="Theme.Ashell">
+        <item name="android:windowBackground">@color/terminal_background</item>
+    </style>
+    <!-- Shortcut execution window: translucent so the previous app stays visible above
+         the bottom-half panel. The panel itself is drawn by Compose. -->
+    <style name="Theme.Ashell.ShortcutPanel" parent="Theme.Ashell">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Ashell.ShortcutPanel</item>
+    </style>
+    <style name="Animation.Ashell.ShortcutPanel" parent="@android:style/Animation.Activity">
+        <item name="android:windowEnterAnimation">@anim/panel_slide_in</item>
+        <item name="android:windowExitAnimation">@anim/panel_slide_out</item>
+    </style>
+</resources>
